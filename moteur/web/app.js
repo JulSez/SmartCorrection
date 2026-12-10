@@ -113,7 +113,7 @@ function exchangePanel(stage,outputTitle='Réponse de l’IA',intro='Collez la r
  const key=state.dossier.id+':'+stage;
  const saved=stage.startsWith('corrige:')?state.versions.find(v=>v.version===stage.slice(8))?.corrige_latex:'';
  const val=drafts.has(key)?drafts.get(key):(state.brouillons[stage]??saved??'');
- return `<div class="split"><section class="pane"><div class="pane-head"><h2 class="exchange-title">Consigne à copier dans l’IA</h2></div><div class="pane-body"><textarea id="prompt" aria-label="Consigne pour l’IA" readonly placeholder="Chargement de la consigne…"></textarea></div><div class="pane-foot actions"><button class="primary" id="copy-prompt" disabled>Copier</button><p class="copy-help">Envoyez ce texte dans votre conversation avec l’IA.</p></div></section><section class="pane"><div class="pane-head"><h2 class="exchange-title">Résultat de l’IA</h2><p>${intro}</p></div><div class="pane-body"><textarea id="response" aria-label="${outputTitle}" data-stage="${esc(stage)}" placeholder="Collez ici la réponse de l’IA.">${esc(val)}</textarea></div><div class="pane-foot"><div class="actions"><button id="check-response">Vérifier</button><button class="primary" id="save-response" disabled>${stage==='retour'?'Remplacer les consignes':stage==='correction'?'Enregistrer les corrections':'Enregistrer et continuer'}</button></div><div id="exchange-error" role="alert"></div></div></section></div><section class="preview" id="preview" aria-live="polite"></section>`;
+ return `<div class="split"><section class="pane"><div class="pane-head"><h2 class="exchange-title">Consigne à copier dans l’IA</h2></div><div class="pane-body"><textarea id="prompt" aria-label="Consigne pour l’IA" readonly placeholder="Chargement de la consigne…"></textarea></div><div class="pane-foot actions"><button class="primary" id="copy-prompt" disabled>Copier</button><p class="copy-help">Envoyez ce texte dans votre conversation avec l’IA.</p></div></section><section class="pane"><div class="pane-head"><h2 class="exchange-title">Résultat de l’IA</h2><p>${intro}</p></div><div class="pane-body">${responseTransferControls('response')}<textarea id="response" aria-label="${outputTitle}" data-stage="${esc(stage)}" placeholder="Collez ici la réponse de l’IA.">${esc(val)}</textarea></div><div class="pane-foot"><div class="actions"><button id="check-response">Vérifier</button><button class="primary" id="save-response" disabled>${stage==='retour'?'Remplacer les consignes':stage==='correction'?'Enregistrer les corrections':'Enregistrer et continuer'}</button></div><div id="exchange-error" role="alert"></div></div></section></div><section class="preview" id="preview" aria-live="polite"></section>`;
 }
 function renderGrid(){
  $('#main').innerHTML=header('Grille de notation','Discutez de la grille avec l’IA, puis collez sa réponse à droite.')+
@@ -241,11 +241,67 @@ function bindCommon(){
  if(!$('#response'))return;
  const area=$('#response');const stage=area.dataset.stage;
  area.oninput=()=>{const key=state.dossier.id+':'+stage;drafts.set(key,area.value);lastPreview=null;$('#save-response').disabled=true;$('#save-status').textContent='Brouillon…';clearTimeout(draftTimer);const dossier=state.dossier.id,text=area.value;draftTimer=setTimeout(()=>post({action:'brouillon',dossier,etape:stage,texte:text}).then(()=>$('#save-status').textContent='Brouillon enregistré').catch(e=>toast('Brouillon non enregistré : '+e.message,true)),500);};
+ bindResponseTransfer('#response');
  loadPrompt(stage);
  $('#check-response').onclick=()=>submitResponse(false);$('#save-response').onclick=()=>submitResponse(true);
  $('#exchange-error').onclick=e=>{if(e.target.id==='repair-prompt'){copyText('Corrige uniquement le format de ta réponse précédente en respectant la consigne suivante. Conserve les décisions pédagogiques déjà validées.\n\n'+($('#prompt').value||'Consigne de l’étape en cours')+'\n\nErreur de l’application :\n'+$('#exchange-error .error').textContent+'\n\nRéponse à réparer :\n'+$('#response').value);}};
 }
 async function submitResponse(commit){const stage=$('#response').dataset.stage,text=$('#response').value;if(commit&&(!lastPreview||text!==previewText)){toast('Vérifiez cette réponse avant de la valider.',true);return;}await task(async()=>{const req={action:stage.startsWith('corrige:')?'corrige':'echange',dossier:state.dossier.id,etape:stage,texte:text,valider:commit};if(stage.startsWith('corrige:')){req.version=stage.slice(8);req.revision=state.dossier.revision;}if(commit)clearTimeout(draftTimer);const r=await post(req);$('#exchange-error').innerHTML='';if(commit){clearTimeout(draftTimer);drafts.delete(state.dossier.id+':'+stage);state=await get('/api/dossier?id='+state.dossier.id);if(stage==='grille'){current=2;referenceVersion=null;}else if(stage.startsWith('corrige:')){const missing=state.versions.find(v=>!v.corrige_latex);current=missing?2:3;referenceVersion=missing?.version??null;}else if(stage==='copies'){current=4;}renderDossier();window.scrollTo(0,0);toast(stage==='retour'?'Consignes remplacées pour les prochaines évaluations.':'Résultat enregistré.');}else{lastPreview=r;previewText=text;renderPreview(stage,r,text);$('#save-response').disabled=false;delete $('#save-response').dataset.wasDisabled}},{response:true});}
+// Response transfer only fills the existing draft; saving remains an explicit action.
+function responseTransferControls(id){
+ return `<div class="actions response-transfer"><button type="button" id="${id}-paste">Coller la réponse</button><button type="button" id="${id}-choose">Importer un fichier</button><input type="file" id="${id}-file" accept=".json,.txt,.tex,.latex" hidden></div><p class="help" id="${id}-transfer-status" role="status">Vous pouvez aussi coller avec Ctrl+V ou déposer un fichier texte dans la zone.</p>`;
+}
+async function readResponseFile(file,stage){
+ const extensions=stage.startsWith('corrige:')?/\.(tex|latex|txt)$/i:/\.(json|txt)$/i;
+ if(!file||!extensions.test(file.name))throw new Error('Choisissez la réponse de l’IA en fichier '+(stage.startsWith('corrige:')?'.tex ou .txt.':'.json ou .txt.'));
+ if(file.size>8*1024*1024)throw new Error('Ce fichier dépasse 8 Mo. Importez une réponse à la fois.');
+ const text=(await file.text()).replace(/^\uFEFF/,'');
+ if(!text.trim())throw new Error('Le fichier est vide.');
+ return text;
+}
+function bindResponseTransfer(selector){
+ const area=$(selector),prefix=selector.slice(1),paste=$('#'+prefix+'-paste'),choose=$('#'+prefix+'-choose'),file=$('#'+prefix+'-file'),status=$('#'+prefix+'-transfer-status');
+ if(!area||!paste||!file)return;
+ let operation=0;
+ const receive=async read=>{
+  if(busy)return;
+  const request=++operation,before=area.value;
+  try{
+   const text=await read();
+   if($(selector)!==area||request!==operation)return;
+   if(busy||area.value!==before){status.textContent='La saisie a changé pendant la lecture. Votre texte est conservé.';return;}
+   if(!text.trim())throw new Error('Aucun texte à coller. Copiez d’abord la réponse de l’IA.');
+   area.value=text;area.oninput?.();
+   status.textContent='Réponse chargée. Relisez-la puis utilisez le bouton ci-dessous pour l’appliquer.';
+  }catch(e){if($(selector)===area&&request===operation)status.textContent=e.message;}
+ };
+ paste.onclick=()=>receive(async()=>{
+  try{
+   if(!navigator.clipboard?.readText)throw new Error();
+   return await navigator.clipboard.readText();
+  }catch{area.focus?.();throw new Error('Collage automatique indisponible. Cliquez dans la zone puis utilisez Ctrl+V (ou ⌘V).');}
+ });
+ choose.onclick=()=>{if(!busy)file.click();};
+ file.onchange=()=>{const selected=file.files?.[0];file.value='';if(selected)return receive(()=>readResponseFile(selected,area.dataset.stage||''));};
+ area.ondragover=e=>{e.preventDefault();if(!busy&&e.dataTransfer)e.dataTransfer.dropEffect='copy';};
+ area.ondrop=e=>{
+  e.preventDefault();if(busy)return;
+  const files=Array.from(e.dataTransfer?.files||[]);
+  if(files.length!==1){status.textContent='Déposez un seul fichier de réponse à la fois.';return;}
+  return receive(()=>readResponseFile(files[0],area.dataset.stage||''));
+ };
+}
+function exchangeDocuments(){
+ const files=state.fichiers||[];
+ if(!files.length)return '<p class="help">Joignez vos PDF directement dans l’IA lors du premier échange.</p>';
+ return `<details class="exchange-documents"><summary>Documents disponibles à joindre dans l’IA (${files.length})</summary><p class="help">Joignez-les lors du premier échange ou si l’IA vous les redemande. Ils ne sont pas envoyés automatiquement.</p><ul>${files.map(f=>`<li><a href="/file?kind=source&id=${encodeURIComponent(f.id)}" download="${esc(f.nom)}">${esc(f.nom)}</a></li>`).join('')}</ul></details>`;
+}
+function downloadPrompt(text,stage){
+ if(!text?.trim()){toast('La consigne n’est pas encore disponible.',true);return;}
+ const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+ const link=document.createElement('a');link.href=url;link.download='consigne-'+stage.replace(/[^a-z0-9-]/gi,'-')+'.txt';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function responseBody(text,stage){
  const languages=stage.startsWith('corrige:')?'(?:latex|tex)?':'(?:json)?';
  const match=text.trim().match(new RegExp('^```'+languages+'[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n```$','i'));

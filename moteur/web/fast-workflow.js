@@ -43,15 +43,28 @@ function fastHeader(title,lede){
  return `<div class="page-head"><div><div class="eyebrow">${esc(state.dossier.classe)}</div><h1>${esc(title)}</h1><p class="lede">${esc(lede)}</p></div><span class="badge">${esc(state.dossier.titre)}</span></div>`;
 }
 function fastExchange(stage,buttonLabel){
- return `<div class="split"><section class="pane"><div class="pane-head"><h2 class="exchange-title">Consigne à copier dans l’IA</h2></div><div class="pane-body"><textarea id="fast-prompt" readonly placeholder="Chargement…"></textarea></div><div class="pane-foot actions"><button class="primary" id="fast-copy" disabled>Copier</button></div></section><section class="pane"><div class="pane-head"><h2 class="exchange-title">JSON de l’IA</h2></div><div class="pane-body"><textarea id="fast-response" data-stage="${stage}" placeholder="Collez ici le bloc JSON final de l’IA."></textarea></div><div class="pane-foot"><div class="actions"><button class="primary" id="fast-submit">${buttonLabel}</button></div><div id="fast-error" role="alert"></div></div></section></div>`;
+ return `<div class="split exchange"><section class="pane"><div class="pane-head"><h2 class="exchange-title">1. Consigne à copier dans l’IA</h2><p>${stage==='bareme'?'Démarrez une conversation avec votre IA, puis joignez vos documents.':'Continuez dans la même conversation avec votre IA.'}</p><div class="actions"><button class="primary" id="fast-copy" disabled>Copier la consigne</button></div></div><div class="pane-body"><details id="fast-prompt-details"><summary>Voir la consigne complète</summary><textarea id="fast-prompt" aria-label="Consigne à copier dans l’IA" readonly placeholder="Chargement…"></textarea><button type="button" id="fast-download">Télécharger la consigne (.txt)</button></details>${exchangeDocuments()}</div></section><section class="pane"><div class="pane-head"><h2 class="exchange-title">2. Résultat de l’IA</h2><p>Copiez sa réponse finale, puis collez-la ici.</p></div><div class="pane-body">${responseTransferControls('fast-response')}<textarea id="fast-response" aria-label="Résultat de l’IA" data-stage="${stage}" placeholder="Collez la réponse ici, ou déposez son fichier .json ou .txt."></textarea></div><div class="pane-foot"><div class="actions"><button class="primary" id="fast-submit">${buttonLabel}</button></div><div id="fast-error" role="alert"></div></div></section></div>`;
 }
-function bindFastPrompt(stage,mode='echantillon'){
- bindFastDraft(stage);
- if(mode==='echantillon'){loadPrompt(stage,'#fast-prompt','#fast-copy');return;}
- const area=$('#fast-prompt'),button=$('#fast-copy');area.value='';button.disabled=true;
- get('/api/prompt?id='+encodeURIComponent(state.dossier.id)+'&etape='+encodeURIComponent(stage)+'&mode='+encodeURIComponent(mode)).then(r=>{
-   area.value=r.texte;button.disabled=false;button.onclick=()=>copyText(area.value);
- }).catch(e=>{area.placeholder='Consigne indisponible : '+e.message;button.textContent='Réessayer';button.disabled=false;button.onclick=()=>bindFastPrompt(stage,mode);});
+let fastPromptRequest=0;
+async function bindFastPrompt(stage,mode='echantillon'){
+ bindFastDraft(stage);bindResponseTransfer('#fast-response');
+ const area=$('#fast-prompt'),button=$('#fast-copy'),download=$('#fast-download'),request=++fastPromptRequest;
+ area.value='';area.placeholder='Chargement…';button.disabled=true;
+ download.onclick=()=>downloadPrompt(area.value,stage);
+ try{
+  const r=await get('/api/prompt?id='+encodeURIComponent(state.dossier.id)+'&etape='+encodeURIComponent(stage)+'&mode='+encodeURIComponent(mode));
+  if(request!==fastPromptRequest||$('#fast-prompt')!==area)return;
+  if(typeof r.texte!=='string'||!r.texte.trim())throw new Error('Consigne vide.');
+  area.value=r.texte;button.textContent='Copier la consigne';
+  button.onclick=async()=>{
+   try{await navigator.clipboard.writeText(area.value);toast('Consigne copiée. Collez-la dans votre conversation avec l’IA.');}
+   catch{$('#fast-prompt-details').open=true;area.focus();area.select();toast('Utilisez Ctrl+C (ou ⌘C), puis collez dans l’IA.');}
+  };
+ }catch(e){
+  if(request!==fastPromptRequest||$('#fast-prompt')!==area)return;
+  area.placeholder='Consigne indisponible : '+e.message;button.textContent='Réessayer le chargement';button.onclick=()=>bindFastPrompt(stage,mode);
+ }
+ if(button.dataset.wasDisabled!==undefined)button.dataset.wasDisabled='0';else button.disabled=false;
 }
 async function fastExchangeCommit(stage){
  const text=$('#fast-response').value.trim();
@@ -91,7 +104,7 @@ function bindPacket(){
  });
 }
 function renderBaremeFast(){
- $('#main').innerHTML=fastHeader('1. Barème','Discutez du barème avec l’IA. Quand il vous convient, l’IA fournit le JSON final à coller ici.')+
+ $('#main').innerHTML=fastHeader('1. Barème','Discutez du barème et du corrigé avec l’IA, puis collez sa réponse finale ici.')+
  `<details class="card"><summary>Type d’épreuve : ${esc(state.dossier.type_epreuve||'non précisé')}</summary>${typeInput('dossier-type',state.dossier.type_epreuve||'')}<button id="save-type">Enregistrer le type</button></details>`+layoutCard('setup')+packetPanel()+referenceDocumentPanel()+
  `<div class="card"><h2>Documents côté IA</h2><p>Joignez directement dans la conversation IA : copies, sujet, corrigé éventuel et documents de cours. SmartCorrection ne les renvoie pas à l’IA.</p>${anonymityControl()}</div>`+
  fastExchange('bareme','Valider et voir le barème')+
@@ -105,9 +118,9 @@ function renderCalibrationFast(){
  const cal=state.calibrage||{}, selected=state.copies.filter(c=>c.echantillon).map(c=>c.reference);
  const pending=state.copies.filter(c=>c.statut==='present'&&!c.exclue_final&&(!c.correction_id||c.a_revoir));
  const mean=cal.moyenne_estimee==null?'—':cal.moyenne_estimee+'/20';
- $('#main').innerHTML=fastHeader('2. Calibrage','Même écran à chaque lot : JSON → rendu → lot suivant, jusqu’à ce que la correction vous convienne.')+
+ $('#main').innerHTML=fastHeader('2. Calibrage','Faites corriger quelques copies, relisez le PDF et ajustez avec l’IA.')+
  `<div class="card"><div class="row"><div><strong>Lot</strong><br>${esc(selected.join(', ')||'Premier lot : 5 premières copies')}</div><div><strong>Moyenne estimée</strong><br>${esc(mean)}</div><div><strong>Copies restant à calibrer/corriger</strong><br>${pending.length}</div></div></div>`+
- fastExchange('calibrage','Importer le JSON et afficher le rendu')+
+ fastExchange('calibrage','Appliquer et voir les corrections')+
  packetPanel()+latestCalibrationRender()+
  `<div class="actions"><button id="regenerate-calibration">Régénérer le rendu</button><button id="next-batch">Lot suivant</button></div><div id="calibration-error"></div>`+
  (state.pretraitement?assignmentPanel(state.pretraitement):'')+copyControls();
@@ -116,12 +129,16 @@ function renderCalibrationFast(){
    await post({action:'generer',dossier:state.dossier.id,final:false,pdf:true});
    state=await get('/api/dossier?id='+state.dossier.id);renderDossier();toast('Rendu régénéré.');
  }catch(e){$('#calibration-error').innerHTML=`<div class="error">${esc(e.message)}</div>`;throw e;}});
- $('#fast-submit').onclick=()=>task(async()=>{try{
-   await fastExchangeCommit('calibrage');
+ $('#fast-submit').onclick=()=>task(async()=>{let imported=false;try{
+   await fastExchangeCommit('calibrage');imported=true;
    state=await get('/api/dossier?id='+state.dossier.id);
    await post({action:'generer',dossier:state.dossier.id,final:false,pdf:true});
    state=await get('/api/dossier?id='+state.dossier.id);renderDossier();toast('Lot importé et rendu généré.');
- }catch(e){$('#fast-error').innerHTML=`<div class="error">${esc(e.message)}</div>`;throw e;}});
+ }catch(e){if(imported){
+   renderDossier();
+   $('#calibration-error').innerHTML=`<div class="error"><strong>Réponse enregistrée.</strong> Le PDF n’a pas pu être affiché. Utilisez « Régénérer le rendu », sans recoller la réponse.<br>${esc(e.message)}</div>`;
+   throw new Error('Réponse enregistrée ; PDF à régénérer.');
+  }$('#fast-error').innerHTML=`<div class="error">${esc(e.message)}</div>`;throw e;}});
  $('#next-batch').onclick=()=>task(async()=>{try{
    state=await get('/api/dossier?id='+state.dossier.id);
    const next=calibrationCandidates(state.copies);

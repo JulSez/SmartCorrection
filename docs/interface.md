@@ -485,3 +485,18 @@ Dans ce dernier cas, un avertissement explique que les originaux sont absents du
 Les liens historiques et l’ancien aperçu ouvrent aussi le PDF intercalé lorsqu’il existe.
 Un paquet présent mais une copie sans pages provoque une erreur explicite, au lieu d’un
 fichier prétendument intercalé ne contenant que la correction.
+
+
+### Échanges simplifiés avec l’IA
+
+Copiez la consigne avec le bouton principal. Le texte complet et son téléchargement
+`.txt` restent disponibles dans « Voir la consigne complète ». Les documents importés
+sont accessibles juste à côté pour les joindre manuellement dans la même conversation.
+
+Dans « Résultat de l’IA », collez la réponse, utilisez « Coller la réponse », ou déposez
+un fichier `.json` / `.txt` (8 Mo maximum). Cette opération remplit le brouillon :
+le bouton d’application reste nécessaire pour enregistrer les corrections. Si le navigateur
+refuse l’accès au presse-papiers, Ctrl+V ou ⌘V fonctionne dans la zone.
+
+En calibrage, une réponse enregistrée reste acquise même si la génération PDF échoue :
+utilisez « Régénérer le rendu ». Aucun appel à une API d’IA n’est ajouté.
