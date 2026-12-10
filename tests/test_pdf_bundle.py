@@ -22,6 +22,26 @@ class InterleaveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Page de copie'):
                 interleave_packet(packet,[(first,[5])],root/'invalid.pdf')
 
+    def test_same_second_renders_are_newest_first_regardless_of_uuid(self):
+        from moteur.workflow_v2 import WorkflowApplication
+        from moteur.db import database
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            app=WorkflowApplication(root/'db.sqlite',root/'data',root/'legacy')
+            app.roster('TEST','nom;prenom\nExemple;Alice\n',True)
+            ident=app.create('TEST','Test')['id']
+            with database(app.db_path) as conn:
+                for rid in ('ffffffff','00000000'):
+                    folder=root/'data'/'rendus'/rid;folder.mkdir(parents=True)
+                    (folder/'corrections.pdf').touch()
+                    if rid=='00000000':
+                        (folder/'copies-et-corrections.pdf').touch()
+                    conn.execute("""INSERT INTO ui_rendu(id,dossier_id,revision,final,chemin,cree_le)
+                        VALUES(?,?,0,0,?,'2026-12-11 00:00:00')""",(rid,ident,str(folder)))
+            rows=app.state(ident)['rendus']
+            self.assertEqual([r['id'] for r in rows],['00000000','ffffffff'])
+            self.assertTrue(rows[0]['intercale'])
+
     @unittest.skipUnless(os.environ.get('SMARTCORRECTION_TEST_PDF')=='1', 'real PDF integration')
     def test_workflow_generates_both_exports_and_preview(self):
         import test_gui
