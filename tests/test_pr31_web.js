@@ -8,7 +8,7 @@ const index = fs.readFileSync(path.join(__dirname, '../moteur/web/index.html'), 
 
 test('fast workflow exposes four teacher-facing stages', () => {
   for (const label of ['Barème','Calibrage','Correction complète','Résultats']) assert.match(source, new RegExp(label));
-  assert.match(source, /JSON → rendu → lot suivant/);
+  assert.match(source, /Résultat de l’IA/);
   assert.doesNotMatch(source, /approve-calibration|La correction me convient/);
 });
 

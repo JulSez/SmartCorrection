@@ -189,3 +189,18 @@ test('calibration regenerates without importing JSON and identifies interleaved 
  h.run('state.rendus[0].intercale=false');
  assert.match(h.run('latestCalibrationRender()'),/ne contient pas les copies originales/);
 });
+
+
+test('response files and clipboard fill a draft without applying it',async()=>{
+ const h=harness();h.run("bindFastDraft('calibrage');bindResponseTransfer('#fast-response')");
+ h.node('#fast-response').dataset.stage='calibrage';
+ const file={name:'reponse.json',size:20,text:async()=> '\uFEFF{"corrections":[]}'};
+ await h.node('#fast-response').ondrop({preventDefault(){},dataTransfer:{files:[file]}});
+ assert.equal(h.node('#fast-response').value,'{"corrections":[]}');
+ assert.equal(h.run("drafts.get('demo:calibrage')"),'{"corrections":[]}');
+ await h.node('#fast-response').ondrop({preventDefault(){},dataTransfer:{files:[{...file,name:'copies.pdf'}]}});
+ assert.equal(h.node('#fast-response').value,'{"corrections":[]}');
+ assert.match(h.node('#fast-response-transfer-status').textContent,/json/);
+ await h.node('#fast-response-paste').onclick();
+ assert.match(h.node('#fast-response-transfer-status').textContent,/Ctrl\+V/);
+});

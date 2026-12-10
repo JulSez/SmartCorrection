@@ -145,7 +145,7 @@ class Application:
                     'brouillons': {r['etape']: r['texte'] for r in conn.execute('SELECT * FROM ui_brouillon WHERE dossier_id=?', (ident,))},
                     'rendus': [dict(id=r['id'], revision=r['revision'], final=r['final'], valide=r['valide'],
                                    cree_le=r['cree_le'], intercale=(Path(r['chemin'])/'copies-et-corrections.pdf').is_file(), pdf=(Path(r['chemin'])/'corrections.pdf').is_file())
-                               for r in conn.execute('SELECT * FROM ui_rendu WHERE dossier_id=? ORDER BY cree_le DESC,id DESC', (ident,))],
+                               for r in conn.execute('SELECT * FROM ui_rendu WHERE dossier_id=? ORDER BY cree_le DESC,rowid DESC', (ident,))],
                     'consignes': {'generales': _policy(conn,'generale'), 'classe': _policy(conn,'classe',dossier['classe']), 'type': type_policy(conn,dossier['classe'],dossier['type_epreuve'])}}
 
     def roster(self, classe, text, commit=False, choices=None, fingerprint=None):
